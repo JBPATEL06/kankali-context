@@ -83,6 +83,8 @@ const EXACT_ALLOWED_REDIRECT_URIS = new Set([
   "https://claude.com/oauth/callback",
 
   // ChatGPT / OpenAI
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://chat.openai.com/connector_platform_oauth_redirect",
   "https://chatgpt.com/api/aip/oauth/callback",
   "https://chatgpt.com/api/aip/apps-manage/oauth/callback",
   "https://chat.openai.com/api/aip/oauth/callback",
@@ -99,6 +101,8 @@ const EXACT_ALLOWED_REDIRECT_URIS = new Set([
 const STRICT_PROVIDER_PATTERNS: RegExp[] = [
   /^https:\/\/(?:www\.)?claude\.(?:ai|com)\/(?:api\/mcp\/auth_callback|oauth\/callback)\/?$/,
   /^https:\/\/(?:chatgpt\.com|chat\.openai\.com|platform\.openai\.com)\/(?:api\/aip\/)?(?:oauth\/callback|apps-manage\/oauth\/callback|connector\/callback)\/?$/,
+  /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)\/connector_platform_oauth_redirect\/?$/,
+  /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)\/connector\/oauth\/[^/]+\/?$/,
   /^https:\/\/(?:grok\.com|x\.ai)\/(?:api\/mcp\/auth_callback|oauth\/callback)\/?$/,
 ];
 
@@ -435,6 +439,7 @@ export function authorizationServerMetadata(req?: Request) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
     scopes_supported: [...MCP_SCOPES],
+    authorization_response_iss_parameter_supported: true,
     service_documentation: origin,
   };
 }

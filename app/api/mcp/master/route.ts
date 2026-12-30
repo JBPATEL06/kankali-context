@@ -113,22 +113,32 @@ class AuthRequiredError extends Error {
 function isPublicMethod(method: string | undefined): boolean {
   if (!method) return false;
   if (method === "initialize" || method === "initialized") return true;
-  if (method === "tools/list" || method === "prompts/list" || method === "resources/list")
+  if (
+    method === "tools/list" ||
+    method === "prompts/list" ||
+    method === "resources/list" ||
+    method === "resources/templates/list"
+  )
     return true;
   if (method.startsWith("notifications/")) return true;
   if (method === "ping") return true;
   return false;
 }
 
-async function peekJsonRpcMethod(req: Request): Promise<string | undefined> {
-  if (req.method === "GET") {
-    return "ping";
+async function isPublicRequest(req: Request): Promise<boolean> {
+  if (req.method === "GET" || req.method === "HEAD") {
+    return true;
   }
   try {
-    const body = (await req.clone().json()) as { method?: string };
-    return body?.method;
+    const body = (await req.clone().json()) as
+      | { method?: string }
+      | Array<{ method?: string }>;
+    if (Array.isArray(body)) {
+      return body.length > 0 && body.every((item) => isPublicMethod(item?.method));
+    }
+    return isPublicMethod(body?.method);
   } catch {
-    return undefined;
+    return false;
   }
 }
 
@@ -392,9 +402,20 @@ async function routeWithAuth(req: Request): Promise<Response> {
       status: 204,
       headers: {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, HEAD, POST, DELETE, OPTIONS",
         "Access-Control-Allow-Headers":
           "Content-Type, Authorization, X-API-Key, Accept, Mcp-Session-Id",
+        "Access-Control-Expose-Headers": "Mcp-Session-Id, WWW-Authenticate",
+      },
+    });
+  }
+
+  if (req.method === "HEAD") {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
         "Access-Control-Expose-Headers": "Mcp-Session-Id, WWW-Authenticate",
       },
     });
@@ -408,8 +429,7 @@ async function routeWithAuth(req: Request): Promise<Response> {
     return rateLimitResponse(rateLimit.retryAfterSeconds);
   }
 
-  const method = await peekJsonRpcMethod(req);
-  const publicMethod = isPublicMethod(method);
+  const publicMethod = await isPublicRequest(req);
 
   let caller: { user: UserRecord; masterCtx: MasterContext } | null = null;
   let authError: string | null = null;
@@ -461,6 +481,7 @@ async function routeWithAuth(req: Request): Promise<Response> {
 }
 
 export const GET = routeWithAuth;
+export const HEAD = routeWithAuth;
 export const POST = routeWithAuth;
 export const DELETE = routeWithAuth;
 export const OPTIONS = routeWithAuth;

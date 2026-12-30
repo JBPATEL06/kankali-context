@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import {
+  appOrigin,
   getClient,
   storeAuthCode,
   randomToken,
@@ -81,6 +82,7 @@ export async function POST(req: Request) {
 
   const url = new URL(redirectUri);
   url.searchParams.set("code", code);
+  url.searchParams.set("iss", appOrigin(req));
   if (state) url.searchParams.set("state", state);
 
   return Response.json({ redirect: url.toString() });
