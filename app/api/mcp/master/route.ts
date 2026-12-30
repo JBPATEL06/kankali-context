@@ -126,7 +126,7 @@ function isPublicMethod(method: string | undefined): boolean {
 }
 
 async function isPublicRequest(req: Request): Promise<boolean> {
-  if (req.method === "GET" || req.method === "HEAD") {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "DELETE") {
     return true;
   }
   try {
@@ -176,11 +176,12 @@ async function resolveCaller(req: Request): Promise<{
     throw new AuthRequiredError("Invalid Master MCP Key: no matching user account found.");
   }
 
-  // Check profile token expiration reminder
+  // If GitHub PAT expiration date is in the past, disable gitCfg so Drive-only users are not blocked with 401.
+  let gitTokenExpired = false;
   if (user.tokenExpiresAt) {
     const exp = new Date(user.tokenExpiresAt).getTime();
     if (!Number.isNaN(exp) && Date.now() > exp) {
-      throw new AuthRequiredError("Master MCP access has expired. Please renew token in Settings.");
+      gitTokenExpired = true;
     }
   }
 
@@ -194,7 +195,7 @@ async function resolveCaller(req: Request): Promise<{
     }
   }
 
-  const gitCfg = resolveGithubConfig(user);
+  const gitCfg = gitTokenExpired ? null : resolveGithubConfig(user);
 
   return {
     user,

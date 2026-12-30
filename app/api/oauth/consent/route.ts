@@ -5,7 +5,7 @@ import {
   getClient,
   storeAuthCode,
   randomToken,
-  mcpGitResource,
+  mcpMasterResource,
   MCP_SCOPES,
   isAllowedRedirectUri,
 } from "@/lib/oauth";
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   const state = body.state || "";
   const codeChallenge = body.code_challenge;
   const codeChallengeMethod = body.code_challenge_method || "S256";
-  const resource = body.resource || mcpGitResource(req);
+  const resource = body.resource || mcpMasterResource(req);
   const scope = body.scope || MCP_SCOPES.join(" ");
 
   if (!clientId || !redirectUri || !codeChallenge) {
