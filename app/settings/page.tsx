@@ -540,7 +540,7 @@ export default function SettingsPage() {
                 <span className="badge-tag badge-tag--mint">DUAL-CLOUD SYNC</span>
               </div>
               <p style={{ fontSize: "0.88rem", color: "var(--text-medium)", margin: "0 0 1rem", lineHeight: 1.6 }}>
-                Paste this single URL directly into <strong>Claude.ai, ChatGPT, or Grok</strong> as a Custom MCP connector. <strong>No manual login or headers required!</strong> The embedded security token authenticates automatically.
+                For <strong>Claude.ai / Grok</strong> (or ChatGPT with <em>No authentication</em>), paste the full tokenized URL below. For <strong>ChatGPT OAuth</strong>, use the clean URL <code>{rawMasterUrl}</code> with <em>Authentication: OAuth</em>. Google Drive and GitHub work independently — you can use Drive without GitHub.
               </p>
 
               {/* Master URL Display Box */}

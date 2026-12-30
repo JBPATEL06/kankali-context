@@ -296,14 +296,28 @@ await client.writeFile({
                 <pre className="docs-code-block">{claudeDesktopConfig}</pre>
               </div>
 
-              <h2 className="docs-h2">2. Universal Remote MCP Connector</h2>
+              <h2 className="docs-h2">2. Web Assistants (ChatGPT, Claude.ai, Grok)</h2>
               <p className="docs-paragraph">
-                For web clients (Claude.ai, ChatGPT, Grok), add a custom remote MCP connector and paste the Master Connector URL:
+                Choose either <strong>OAuth 2.1</strong> (recommended for ChatGPT) or a <strong>Zero-Login Token URL</strong> from your <Link href="/settings" style={{ color: "var(--color-cyan-light)", textDecoration: "underline" }}>Settings</Link>:
               </p>
+
+              <div className="card" style={{ padding: "1.25rem", margin: "1rem 0", background: "var(--surface-container-low)" }}>
+                <ul style={{ paddingLeft: "1.25rem", margin: 0, lineHeight: 1.8 }}>
+                  <li>
+                    <strong>ChatGPT (OAuth — Recommended):</strong> In <em>Plugins &rarr; Add custom MCP server</em>, paste <code>{masterConnectorUrl}</code> and set <strong>Authentication: OAuth</strong>. Sign in with Google when prompted, then enable the plugin in a new chat.
+                  </li>
+                  <li>
+                    <strong>Zero-Login URL (Claude.ai, Grok, or ChatGPT &ldquo;No authentication&rdquo;):</strong> Copy your personal <code>/mcp/master?token=km_...</code> URL from <Link href="/settings" style={{ color: "var(--color-cyan-light)", textDecoration: "underline" }}>Settings</Link> and paste it directly.
+                  </li>
+                  <li>
+                    <strong>Drive-only or Git-only:</strong> You do <em>not</em> need both vaults connected. <code>/mcp/master</code> works with Google Drive alone, GitHub alone, or both (<code>target=&quot;drive&quot; | &quot;git&quot; | &quot;both&quot;</code>). Dedicated endpoints are also available at <code>/mcp/drive</code> and <code>/mcp/git</code>.
+                  </li>
+                </ul>
+              </div>
 
               <div className="docs-code-container">
                 <div className="docs-code-header">
-                  <span>MASTER CONNECTOR URL</span>
+                  <span>MASTER CONNECTOR URL (OAUTH)</span>
                   <button
                     type="button"
                     onClick={() => copyCode(masterConnectorUrl, "conn")}
@@ -402,9 +416,10 @@ await client.writeFile({
               <h2 className="docs-h2">Authentication Methods</h2>
               <div className="card" style={{ padding: "1.25rem", margin: "1rem 0", background: "var(--surface-container-low)" }}>
                 <ul style={{ paddingLeft: "1.25rem", margin: 0, lineHeight: 1.8 }}>
-                  <li><strong>OAuth 2.1 + Google Sign-In:</strong> Standard PKCE authorization flow for remote MCP clients. Unauthenticated requests trigger HTTP 401 WWW-Authenticate headers pointing to client metadata.</li>
-                  <li><strong>Bearer MCP API Key (`kk_...`):</strong> Long-lived personal key generated in Vault Settings for local desktop clients.</li>
-                  <li><strong>Time-Limited Master Auth Token (`km_...`):</strong> Zero-Login token with customizable expiration (up to 60 days) embedded directly in Master URL query string (`/mcp/master?token=km_...`).</li>
+                  <li><strong>OAuth 2.1 + Google Sign-In (Recommended for ChatGPT &amp; Claude.ai):</strong> Use <code>https://kankali-context.vercel.app/mcp/master</code> with OAuth 2.1 + PKCE and Dynamic Client Registration (RFC 7591).</li>
+                  <li><strong>Time-Limited Master Auth Token (<code>km_...</code>):</strong> Zero-Login token with customizable expiration (up to 60 days) embedded in the query string (<code>/mcp/master?token=km_...</code>). Works with &ldquo;No authentication&rdquo; connectors.</li>
+                  <li><strong>Bearer MCP API Key (<code>kk_...</code>):</strong> Long-lived personal key generated in <Link href="/settings" style={{ color: "var(--color-cyan-light)", textDecoration: "underline" }}>Settings</Link> for local desktop clients (Claude Desktop, Cursor, Antigravity IDE) via <code>Authorization: Bearer &lt;key&gt;</code>.</li>
+                  <li><strong>Independent Cloud Vaults:</strong> An expired or unconnected GitHub PAT only affects GitHub tools — Google Drive tools on <code>/mcp/master</code> continue to work normally.</li>
                 </ul>
               </div>
 
