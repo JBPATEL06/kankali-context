@@ -316,6 +316,7 @@ export function VaultExplorer({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   function isImagePath(p: string) {
     return /\.(png|jpe?g|webp|gif|avif)$/i.test(p);
@@ -520,6 +521,39 @@ export function VaultExplorer({
     fetchTree();
   }, [source]);
 
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const items = e.clipboardData?.items;
+      if (!items || uploading) return;
+      for (const item of Array.from(items)) {
+        if (item.kind === "file") {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          e.preventDefault();
+          const ext = blob.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+          const fileName =
+            blob.name && blob.name !== "image.png"
+              ? blob.name
+              : `paste-${Date.now()}.${ext}`;
+          const file = new File([blob], fileName, { type: blob.type || "image/png" });
+          handleFileUpload(file);
+          break;
+        }
+      }
+    }
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  });
+
   function toggleDir(path: string) {
     setExpandedDirs((prev) => {
       const next = new Set(prev);
@@ -668,7 +702,30 @@ export function VaultExplorer({
   const isConnected = source === "drive" ? hasGoogleDrive : hasGithubToken;
 
   return (
-    <div className="card" style={{ padding: "1.25rem", position: "relative" }}>
+    <div
+      className="card"
+      style={{
+        padding: "1.25rem",
+        position: "relative",
+        outline: isDragging ? "2px dashed var(--primary)" : undefined,
+        outlineOffset: isDragging ? "-4px" : undefined,
+      }}
+      onDragOver={(e) => {
+        if (!isConnected || uploading) return;
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        if (!isConnected || uploading) return;
+        const file = e.dataTransfer?.files?.[0];
+        if (file) handleFileUpload(file);
+      }}
+    >
       {/* Toast Notification */}
       {toast && (
         <div
@@ -717,7 +774,7 @@ export function VaultExplorer({
             </span>
           </div>
           <p style={{ fontSize: "0.825rem", color: "var(--text-medium)", margin: "0.25rem 0 0" }}>
-            Create, edit, inspect, and delete files &amp; folders on Google Drive App Data or GitHub.
+            Create, edit, inspect, drag &amp; drop, or <strong>Ctrl+V</strong> paste images &amp; videos to Google Drive or GitHub.
           </p>
         </div>
 
