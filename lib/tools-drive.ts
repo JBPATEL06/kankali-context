@@ -9,6 +9,7 @@ import {
   createResumableUploadSession,
   deleteFile,
   deleteFolder,
+  movePath,
   safePath,
   DEFAULT_NOTICE,
   DEFAULT_INDEX,
@@ -846,4 +847,19 @@ export async function toolCreateUploadUrl(
       uploadUrl: session.uploadUrl,
     }
   );
+}
+
+// 15. move_path (rename or move a file or folder)
+export const movePathSchema = z.object({
+  from_path: z.string().min(1).describe("Current file or folder path, e.g. notes/old.md"),
+  to_path: z.string().min(1).describe("New file or folder path, e.g. archive/new.md"),
+});
+
+export async function toolMovePath(
+  accessToken: string,
+  args: z.infer<typeof movePathSchema>
+): Promise<ToolResult> {
+  const result = await movePath(accessToken, args.from_path, args.to_path);
+  const summary = result.moved.map((m) => `${m.from} -> ${m.to}`).join("\n");
+  return ok(`Moved ${result.moved.length} item(s):\n${summary}`, { moved: result.moved });
 }

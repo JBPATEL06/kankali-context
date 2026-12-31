@@ -32,6 +32,8 @@ import {
   toolWriteFile,
   deletePathSchema,
   toolDeletePath,
+  movePathSchema,
+  toolMovePath,
   searchFilesSchema,
   toolSearchFiles,
 } from "@/lib/tools-git";
@@ -343,6 +345,15 @@ const handler = createMcpHandler((server) => {
       inputSchema: currentSessionGetSchema.shape,
     },
     withUser(currentSessionGetSchema, async (cfg) => toolCurrentSessionGet(cfg))
+  );
+
+  server.registerTool(
+    "move_path",
+    {
+      description: "Move or rename a file or folder in the GitHub repository.",
+      inputSchema: movePathSchema.shape,
+    },
+    withUser(movePathSchema, async (cfg, args) => toolMovePath(cfg, args))
   );
 });
 

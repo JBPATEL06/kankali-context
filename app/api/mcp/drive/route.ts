@@ -48,6 +48,8 @@ import {
   toolUploadFile,
   createUploadUrlSchema,
   toolCreateUploadUrl,
+  movePathSchema,
+  toolMovePath,
 } from "@/lib/tools-drive";
 
 interface RequestContext {
@@ -366,6 +368,15 @@ const handler = createMcpHandler((server) => {
     withUser(createUploadUrlSchema, async (accessToken, args) =>
       toolCreateUploadUrl(accessToken, args)
     )
+  );
+
+  server.registerTool(
+    "move_path",
+    {
+      description: "Move or rename a file or folder in Google Drive AppData.",
+      inputSchema: movePathSchema.shape,
+    },
+    withUser(movePathSchema, async (accessToken, args) => toolMovePath(accessToken, args))
   );
 });
 

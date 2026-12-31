@@ -300,6 +300,76 @@ export async function writeFile(
   return { path: clean, updatedAt: now };
 }
 
+export async function movePath(
+  accessToken: string,
+  fromPath: string,
+  toPath: string
+): Promise<{ moved: Array<{ from: string; to: string }> }> {
+  const fromClean = safePath(fromPath);
+  const toClean = safePath(toPath);
+
+  if (fromClean === toClean) {
+    throw new Error("Source and destination paths are identical.");
+  }
+  if (fromClean === "NOTICE.md") {
+    throw new Error("NOTICE.md cannot be moved or renamed.");
+  }
+  if (toClean.startsWith(fromClean + "/")) {
+    throw new Error("Cannot move a folder inside itself.");
+  }
+
+  const all = await listAllDriveFiles(accessToken);
+  const exactFile = all.find((f) => f.name === fromClean);
+  const folderFiles = exactFile
+    ? []
+    : all.filter((f) => f.name.startsWith(fromClean + "/"));
+
+  if (!exactFile && folderFiles.length === 0) {
+    throw new Error(`Source not found: ${fromClean}`);
+  }
+
+  const targets = exactFile
+    ? [{ file: exactFile, newName: toClean }]
+    : folderFiles.map((f) => ({
+        file: f,
+        newName: `${toClean}/${f.name.slice(fromClean.length + 1)}`,
+      }));
+
+  // Prevent overwriting existing files silently
+  const existingNames = new Set(all.map((f) => f.name));
+  for (const t of targets) {
+    if (existingNames.has(t.newName)) {
+      throw new Error(`Destination already exists: ${t.newName}`);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const moved: Array<{ from: string; to: string }> = [];
+
+  for (const t of targets) {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${t.file.id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: t.newName,
+        appProperties: { updatedAt: now },
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Failed to move Drive file ${t.file.name}: ${res.status} ${errText}`);
+    }
+    moved.push({ from: t.file.name, to: t.newName });
+  }
+
+  invalidateDriveCache(accessToken);
+  return { moved };
+}
+
 export async function readBinaryFile(
   accessToken: string,
   path: string,

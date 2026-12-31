@@ -8,6 +8,7 @@ import {
   toolWriteFile as gitWriteFile,
   toolDeletePath as gitDeletePath,
   toolSearchFiles as gitSearchFiles,
+  toolMovePath as gitMovePath,
 } from "@/lib/tools-git";
 import {
   toolProjectUpsert as gitProjectUpsert,
@@ -35,6 +36,7 @@ import {
   toolCurrentSessionGet as driveCurrentSessionGet,
   toolUploadFile as driveUploadFile,
   toolCreateUploadUrl as driveCreateUploadUrl,
+  toolMovePath as driveMovePath,
 } from "@/lib/tools-drive";
 import { writeBinaryFile as writeGitBinaryFile, safePath as safeGitPath } from "@/lib/git-fs";
 import {
@@ -583,4 +585,39 @@ export async function toolMasterCreateUploadUrl(
     return textResult("Google Drive is not linked. Link Google Drive in Kankali Settings.", true);
   }
   return driveCreateUploadUrl(ctx.driveToken, args);
+}
+
+// 16. Move / Rename File or Folder
+export const masterMovePathSchema = z.object({
+  from_path: z.string().min(1).describe("Current file or folder path."),
+  to_path: z.string().min(1).describe("New file or folder path."),
+  target: targetSchema,
+});
+
+export async function toolMasterMovePath(
+  ctx: MasterContext,
+  args: z.infer<typeof masterMovePathSchema>
+): Promise<ToolResult> {
+  const target = resolveDefaultTarget(ctx, args.target);
+  const results: string[] = [];
+
+  if ((target === "drive" || target === "both") && ctx.driveToken) {
+    const dRes = await driveMovePath(ctx.driveToken, {
+      from_path: args.from_path,
+      to_path: args.to_path,
+    });
+    results.push(`Drive: ${dRes.content.map((c) => c.text).join(" ")}`);
+  }
+  if ((target === "git" || target === "both") && ctx.gitCfg) {
+    const gRes = await gitMovePath(ctx.gitCfg, {
+      from_path: args.from_path,
+      to_path: args.to_path,
+    });
+    results.push(`GitHub: ${gRes.content.map((c) => c.text).join(" ")}`);
+  }
+
+  if (results.length === 0) {
+    return textResult("No connected vault available for move_path.", true);
+  }
+  return textResult(results.join(" | "));
 }

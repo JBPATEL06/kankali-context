@@ -7,6 +7,7 @@ import {
   writeFile,
   deleteFile,
   deleteFolder,
+  movePath,
   safePath,
   DEFAULT_NOTICE,
   DEFAULT_INDEX,
@@ -429,4 +430,18 @@ export async function toolSearchFiles(
     .map((h, i) => `${i + 1}. ${h.path}\n   ${h.snippet}`)
     .join("\n\n");
   return ok(`Found ${hits.length}:\n\n${text}`, { hits, query: args.query });
+}
+
+export const movePathSchema = z.object({
+  from_path: z.string().min(1).describe("Current file or folder path, e.g. notes/old.md"),
+  to_path: z.string().min(1).describe("New file or folder path, e.g. archive/new.md"),
+});
+
+export async function toolMovePath(
+  cfg: GithubConfig,
+  args: z.infer<typeof movePathSchema>
+): Promise<ToolResult> {
+  const result = await movePath(cfg, args.from_path, args.to_path);
+  const summary = result.moved.map((m) => `${m.from} -> ${m.to}`).join("\n");
+  return ok(`Moved ${result.moved.length} item(s):\n${summary}`, { moved: result.moved });
 }

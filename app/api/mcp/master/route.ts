@@ -50,6 +50,8 @@ import {
   toolMasterUploadFile,
   masterCreateUploadUrlSchema,
   toolMasterCreateUploadUrl,
+  masterMovePathSchema,
+  toolMasterMovePath,
 } from "@/lib/tools-master";
 
 interface RequestContext {
@@ -422,6 +424,16 @@ const handler = createMcpHandler((server) => {
     withMaster(masterCreateUploadUrlSchema, async (ctx, args) =>
       toolMasterCreateUploadUrl(ctx, args)
     )
+  );
+
+  // 16. move_path
+  server.registerTool(
+    "move_path",
+    {
+      description: "Move or rename a file or folder. Set target='drive' | 'git' | 'both'.",
+      inputSchema: masterMovePathSchema.shape,
+    },
+    withMaster(masterMovePathSchema, async (ctx, args) => toolMasterMovePath(ctx, args))
   );
 });
 

@@ -266,6 +266,68 @@ export async function readBinaryFile(
   }
 }
 
+export async function movePath(
+  cfg: GithubConfig,
+  fromPath: string,
+  toPath: string
+): Promise<{ moved: Array<{ from: string; to: string }> }> {
+  const fromClean = safePath(fromPath);
+  const toClean = safePath(toPath);
+
+  if (fromClean === toClean) {
+    throw new Error("Source and destination paths are identical.");
+  }
+  if (fromClean === "NOTICE.md") {
+    throw new Error("NOTICE.md cannot be moved or renamed.");
+  }
+  if (toClean.startsWith(fromClean + "/")) {
+    throw new Error("Cannot move a folder inside itself.");
+  }
+
+  const single = await readBinaryFile(cfg, fromClean);
+  const itemsToMove: Array<{ from: string; to: string; buffer: Buffer }> = [];
+
+  if (single) {
+    const destExists = await readBinaryFile(cfg, toClean);
+    if (destExists) {
+      throw new Error(`Destination already exists: ${toClean}`);
+    }
+    itemsToMove.push({ from: fromClean, to: toClean, buffer: single.buffer });
+  } else {
+    const tree = await listTree(cfg, fromClean);
+    const blobs = tree.filter((t) => t.type === "blob");
+    if (blobs.length === 0) {
+      throw new Error(`Source not found: ${fromClean}`);
+    }
+    for (const b of blobs) {
+      const rel = b.path.slice(fromClean.length + 1);
+      const destPath = `${toClean}/${rel}`;
+      const destExists = await readBinaryFile(cfg, destPath);
+      if (destExists) {
+        throw new Error(`Destination already exists: ${destPath}`);
+      }
+      const bin = await readBinaryFile(cfg, b.path);
+      if (bin) {
+        itemsToMove.push({ from: b.path, to: destPath, buffer: bin.buffer });
+      }
+    }
+  }
+
+  const moved: Array<{ from: string; to: string }> = [];
+  for (const item of itemsToMove) {
+    await writeBinaryFile(
+      cfg,
+      item.to,
+      item.buffer.toString("base64"),
+      `kankali: move ${item.from} -> ${item.to}`
+    );
+    await deleteFile(cfg, item.from, `kankali: move cleanup ${item.from}`);
+    moved.push({ from: item.from, to: item.to });
+  }
+
+  return { moved };
+}
+
 export async function deleteFile(
   cfg: GithubConfig,
   path: string,

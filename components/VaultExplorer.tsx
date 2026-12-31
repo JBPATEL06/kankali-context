@@ -112,6 +112,7 @@ function TreeNodeItem({
   expandedDirs,
   toggleDir,
   onDeletePath,
+  onMovePath,
 }: {
   node: TreeNode;
   depth: number;
@@ -120,6 +121,7 @@ function TreeNodeItem({
   expandedDirs: Set<string>;
   toggleDir: (path: string) => void;
   onDeletePath: (path: string) => void;
+  onMovePath: (path: string) => void;
 }) {
   if (node.type === "dir") {
     const isExpanded = expandedDirs.has(node.path);
@@ -169,6 +171,18 @@ function TreeNodeItem({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              onMovePath(node.path);
+            }}
+            className="btn-text"
+            title={`Move or rename folder '${node.path}'`}
+            style={{ padding: "0.25rem 0.35rem", fontSize: "0.75rem", opacity: 0.6 }}
+          >
+            <EditIcon size={12} color="var(--primary)" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
               onDeletePath(node.path);
             }}
             className="btn-text"
@@ -197,6 +211,7 @@ function TreeNodeItem({
                 expandedDirs={expandedDirs}
                 toggleDir={toggleDir}
                 onDeletePath={onDeletePath}
+                onMovePath={onMovePath}
               />
             ))}
           </div>
@@ -309,6 +324,54 @@ export function VaultExplorer({
   const [confirmToken, setConfirmToken] = useState<string | null>(null);
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Move / Rename Modal State
+  const [moveFrom, setMoveFrom] = useState<string | null>(null);
+  const [moveTo, setMoveTo] = useState("");
+  const [moving, setMoving] = useState(false);
+
+  function openMoveModal(path: string) {
+    setMoveFrom(path);
+    setMoveTo(path);
+  }
+
+  async function handleMoveSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!moveFrom || !moveTo.trim()) return;
+    setMoving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/vault/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source,
+          fromPath: moveFrom,
+          toPath: moveTo.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Failed to move/rename.");
+      } else {
+        const dest = moveTo.trim();
+        showToast(`Moved to ${dest}`);
+        if (selectedPath === moveFrom) {
+          setSelectedPath(dest);
+        }
+        setMoveFrom(null);
+        setMoveTo("");
+        await fetchTree();
+        if (selectedPath === moveFrom) {
+          loadFile(dest);
+        }
+      }
+    } catch {
+      alert("Network error while moving/renaming.");
+    } finally {
+      setMoving(false);
+    }
+  }
 
   // Media Upload State
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -981,6 +1044,7 @@ export function VaultExplorer({
                         setDeleteTarget(p);
                         executeDelete();
                       }}
+                      onMovePath={openMoveModal}
                     />
                   ))}
                 </div>
@@ -1131,6 +1195,17 @@ export function VaultExplorer({
                     >
                       {copied ? <CheckIcon size={12} color="var(--tertiary)" /> : <CopyIcon size={12} />}
                       {copied ? "COPIED" : "Copy"}
+                    </button>
+
+                    {/* Move / Rename File Button */}
+                    <button
+                      type="button"
+                      onClick={() => openMoveModal(selectedPath)}
+                      className="btn-tonal"
+                      style={{ padding: "0.22rem 0.55rem", fontSize: "0.75rem", display: "flex", alignItems: "center", gap: "0.3rem" }}
+                      title="Move or rename file"
+                    >
+                      <EditIcon size={12} /> Move
                     </button>
 
                     {/* Delete File Button */}
@@ -1406,6 +1481,71 @@ export function VaultExplorer({
                 {deleting ? "Deleting..." : "Permanently Delete"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Move / Rename Modal */}
+      {moveFrom && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.75)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 100,
+            padding: "1rem",
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              width: "100%",
+              maxWidth: "28rem",
+              background: "var(--surface-container-high)",
+              border: "1px solid var(--border-primary)",
+              padding: "1.5rem",
+            }}
+          >
+            <h3 style={{ margin: "0 0 0.75rem", fontSize: "1.1rem", color: "#ffffff" }}>
+              Move / Rename
+            </h3>
+            <p style={{ fontSize: "0.8rem", color: "var(--text-medium)", margin: "0 0 0.75rem" }}>
+              Source: <code>{moveFrom}</code>
+            </p>
+            <form onSubmit={handleMoveSubmit} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-medium)", marginBottom: "0.35rem" }}>
+                  Destination Path
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={moveTo}
+                  onChange={(e) => setMoveTo(e.target.value)}
+                  placeholder="e.g. archive/new-name.md"
+                  className="input-field"
+                  style={{ width: "100%", fontFamily: "var(--font-mono)", fontSize: "0.85rem" }}
+                />
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoveFrom(null);
+                    setMoveTo("");
+                  }}
+                  className="btn-tonal"
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={moving} className="btn-filled">
+                  {moving ? "Moving..." : "Move / Rename"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
