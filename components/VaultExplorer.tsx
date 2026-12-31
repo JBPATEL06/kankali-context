@@ -911,6 +911,38 @@ export function VaultExplorer({
           />
           <button
             type="button"
+            onClick={() => {
+              setCreateType("file");
+              setCreatePath("");
+              setCreateContent("");
+              setIsCreateModalOpen(true);
+            }}
+            disabled={!isConnected}
+            className="btn-tonal"
+            title="Create new file"
+            style={{ padding: "0.35rem 0.65rem", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "0.35rem" }}
+          >
+            <PlusIcon size={13} /> File
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCreateType("folder");
+              setCreatePath("");
+              setCreateContent("");
+              setIsCreateModalOpen(true);
+            }}
+            disabled={!isConnected}
+            className="btn-tonal"
+            title="Create new folder"
+            style={{ padding: "0.35rem 0.65rem", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "0.35rem" }}
+          >
+            <FolderIcon size={13} /> New Folder
+          </button>
+
+          <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading || !isConnected}
             className="btn-tonal"
