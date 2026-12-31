@@ -300,6 +300,160 @@ export async function writeFile(
   return { path: clean, updatedAt: now };
 }
 
+export async function readBinaryFile(
+  accessToken: string,
+  path: string,
+  timeoutMs = 20_000
+): Promise<{ path: string; buffer: Buffer; mimeType: string; updatedAt: string; size: number } | null> {
+  const clean = safePath(path);
+  const q = encodeURIComponent(`name='${clean}' and 'appDataFolder' in parents and trashed=false`);
+  const metaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&spaces=appDataFolder&orderBy=modifiedTime desc&fields=files(id,name,mimeType,appProperties,modifiedTime,size)&pageSize=1`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    }
+  );
+  if (!metaRes.ok) {
+    throw new Error(`Failed to query Drive file: ${metaRes.status}`);
+  }
+  const metaData = await metaRes.json();
+  const primary = metaData.files?.[0];
+  if (!primary) return null;
+
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${primary.id}?alt=media`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to read Drive binary file: ${res.status}`);
+  }
+
+  const arr = await res.arrayBuffer();
+  const buffer = Buffer.from(arr);
+  return {
+    path: clean,
+    buffer,
+    mimeType: primary.mimeType || res.headers.get("content-type") || "application/octet-stream",
+    updatedAt: primary.appProperties?.updatedAt || primary.modifiedTime,
+    size: primary.size ? parseInt(primary.size, 10) : buffer.byteLength,
+  };
+}
+
+export async function writeBinaryFile(
+  accessToken: string,
+  path: string,
+  buffer: Buffer,
+  mimeType = "application/octet-stream",
+  timeoutMs = 25_000
+): Promise<{ path: string; updatedAt: string; size: number; mimeType: string }> {
+  const clean = safePath(path);
+  const meta = await getFileMetadata(accessToken, clean);
+  const now = new Date().toISOString();
+
+  const boundary = "-------kankali_binary_314159265358979";
+  const metadata: Record<string, unknown> = {
+    mimeType,
+    appProperties: { updatedAt: now },
+  };
+
+  let url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart";
+  let method = "POST";
+  if (meta) {
+    url = `https://www.googleapis.com/upload/drive/v3/files/${meta.id}?uploadType=multipart`;
+    method = "PATCH";
+  } else {
+    metadata.name = clean;
+    metadata.parents = ["appDataFolder"];
+  }
+
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
+    "utf8"
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--`, "utf8");
+  const body = Buffer.concat([head, buffer, tail]);
+
+  const res = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": `multipart/related; boundary=${boundary}`,
+      "Content-Length": String(body.byteLength),
+    },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Failed to upload binary file to Drive: ${res.status} ${errText}`);
+  }
+
+  invalidateDriveCache(accessToken);
+  return { path: clean, updatedAt: now, size: buffer.byteLength, mimeType };
+}
+
+export async function createResumableUploadSession(
+  accessToken: string,
+  path: string,
+  mimeType = "application/octet-stream",
+  sizeBytes?: number,
+  origin?: string,
+  timeoutMs = 15_000
+): Promise<{ uploadUrl: string; path: string; method: "POST" | "PATCH" }> {
+  const clean = safePath(path);
+  const meta = await getFileMetadata(accessToken, clean);
+  const now = new Date().toISOString();
+
+  const metadata: Record<string, unknown> = {
+    mimeType,
+    appProperties: { updatedAt: now },
+  };
+
+  let url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable";
+  let method: "POST" | "PATCH" = "POST";
+  if (meta) {
+    url = `https://www.googleapis.com/upload/drive/v3/files/${meta.id}?uploadType=resumable`;
+    method = "PATCH";
+  } else {
+    metadata.name = clean;
+    metadata.parents = ["appDataFolder"];
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    "Content-Type": "application/json; charset=UTF-8",
+    "X-Upload-Content-Type": mimeType,
+  };
+  if (sizeBytes && sizeBytes > 0) {
+    headers["X-Upload-Content-Length"] = String(sizeBytes);
+  }
+  if (origin) {
+    headers["Origin"] = origin;
+  }
+
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: JSON.stringify(metadata),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Failed to create Drive resumable upload session: ${res.status} ${errText}`);
+  }
+
+  const uploadUrl = res.headers.get("location");
+  if (!uploadUrl) {
+    throw new Error("Google Drive did not return a resumable upload Location header.");
+  }
+
+  invalidateDriveCache(accessToken);
+  return { uploadUrl, path: clean, method };
+}
+
 export async function deleteFile(
   accessToken: string,
   path: string

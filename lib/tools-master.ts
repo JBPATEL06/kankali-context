@@ -33,7 +33,20 @@ import {
   toolProjectList as driveProjectList,
   toolCurrentSessionSet as driveCurrentSessionSet,
   toolCurrentSessionGet as driveCurrentSessionGet,
+  toolUploadFile as driveUploadFile,
+  toolCreateUploadUrl as driveCreateUploadUrl,
 } from "@/lib/tools-drive";
+import { writeBinaryFile as writeGitBinaryFile, safePath as safeGitPath } from "@/lib/git-fs";
+import {
+  MAX_GIT_BINARY_BYTES,
+  MAX_MCP_BASE64_BYTES,
+  MAX_RESUMABLE_BYTES,
+  MAX_URL_FETCH_BYTES,
+  downloadUrlToBuffer,
+  inferMimeType,
+  isVideoMime,
+  validateMimeType,
+} from "@/lib/media-utils";
 
 export interface MasterContext {
   gitCfg: GithubConfig | null;
@@ -456,4 +469,118 @@ export async function toolMasterCurrentSessionGet(
     return driveCurrentSessionGet(ctx.driveToken);
   }
   return textResult("No active session found.", true);
+}
+
+// 14. Upload File (Image / Video / Binary)
+export const masterUploadFileSchema = z.object({
+  path: z.string().min(1).describe("Target path, e.g. media/diagram.png or videos/demo.mp4"),
+  mime_type: z.string().optional().describe("MIME type (e.g. image/png, video/mp4). Inferred from path if omitted."),
+  content_base64: z.string().optional().describe("Base64-encoded file bytes (<= 3.5 MB)."),
+  source_url: z.string().optional().describe("HTTPS URL to fetch and upload (<= 25 MB, 20s timeout)."),
+  target: targetSchema,
+});
+
+export async function toolMasterUploadFile(
+  ctx: MasterContext,
+  args: z.infer<typeof masterUploadFileSchema>
+): Promise<ToolResult> {
+  if (!args.content_base64 && !args.source_url) {
+    return textResult(
+      "Provide either 'content_base64' (<=3.5 MB) or 'source_url' (HTTPS URL <=25 MB).",
+      true
+    );
+  }
+
+  // Prefer Drive for media uploads unless user explicitly asks for git/both
+  const target = args.target ?? (ctx.driveToken ? "drive" : "git");
+
+  if (target === "drive") {
+    if (!ctx.driveToken) {
+      return textResult("Google Drive is not linked. Link Google Drive in Kankali Settings.", true);
+    }
+    return driveUploadFile(ctx.driveToken, {
+      path: args.path,
+      mime_type: args.mime_type,
+      content_base64: args.content_base64,
+      source_url: args.source_url,
+    });
+  }
+
+  // Git or Both: decode/download once and validate size + non-video constraints
+  let buffer: Buffer;
+  let detectedMime = args.mime_type;
+
+  if (args.content_base64) {
+    const raw = args.content_base64.replace(/^data:[^;]+;base64,/, "").trim();
+    if (!raw || !/^[A-Za-z0-9+/=\s]+$/.test(raw)) {
+      return textResult("Invalid base64 payload in 'content_base64'.", true);
+    }
+    buffer = Buffer.from(raw, "base64");
+    if (buffer.byteLength === 0) {
+      return textResult("Decoded file is empty (0 bytes).", true);
+    }
+    if (buffer.byteLength > MAX_MCP_BASE64_BYTES) {
+      return textResult(
+        `File too large for inline base64 (${(buffer.byteLength / (1024 * 1024)).toFixed(2)} MB). Use 'source_url' or 'create_upload_url' with target='drive'.`,
+        true
+      );
+    }
+  } else {
+    const downloaded = await downloadUrlToBuffer(args.source_url!, MAX_URL_FETCH_BYTES, 20_000);
+    buffer = downloaded.buffer;
+    if (!detectedMime && downloaded.mimeType !== "application/octet-stream") {
+      detectedMime = downloaded.mimeType;
+    }
+  }
+
+  const mimeCheck = validateMimeType(inferMimeType(args.path, detectedMime));
+  if (!mimeCheck.ok) {
+    return textResult(mimeCheck.error, true);
+  }
+
+  if (isVideoMime(mimeCheck.mime) || buffer.byteLength > MAX_GIT_BINARY_BYTES) {
+    return textResult(
+      `GitHub cannot store videos or files larger than 4 MB (${(buffer.byteLength / (1024 * 1024)).toFixed(2)} MB, ${mimeCheck.mime}). Use target='drive' instead.`,
+      true
+    );
+  }
+
+  const results: string[] = [];
+  if (target === "both") {
+    if (!ctx.driveToken) {
+      return textResult("Google Drive is not linked for target='both'.", true);
+    }
+    const dRes = await driveUploadFile(ctx.driveToken, {
+      path: args.path,
+      mime_type: mimeCheck.mime,
+      content_base64: buffer.toString("base64"),
+    });
+    if (dRes.isError) return dRes;
+    results.push(`Drive: ${dRes.content.map((c) => c.text).join(" ")}`);
+  }
+
+  if (!ctx.gitCfg) {
+    return textResult("GitHub is not connected (or PAT expired). Use target='drive' or update Settings.", true);
+  }
+  const gRes = await writeGitBinaryFile(ctx.gitCfg, safeGitPath(args.path), buffer.toString("base64"));
+  results.push(`GitHub: uploaded ${gRes.path} (${buffer.byteLength} bytes, sha ${gRes.sha.slice(0, 7)})`);
+
+  return textResult(results.join(" | "));
+}
+
+// 15. Create Resumable Upload URL (Drive only, up to 500 MB)
+export const masterCreateUploadUrlSchema = z.object({
+  path: z.string().min(1).describe("Target path in Google Drive, e.g. videos/demo.mp4"),
+  mime_type: z.string().optional().describe("MIME type, e.g. video/mp4 or image/png"),
+  size_bytes: z.number().int().positive().max(MAX_RESUMABLE_BYTES).optional(),
+});
+
+export async function toolMasterCreateUploadUrl(
+  ctx: MasterContext,
+  args: z.infer<typeof masterCreateUploadUrlSchema>
+): Promise<ToolResult> {
+  if (!ctx.driveToken) {
+    return textResult("Google Drive is not linked. Link Google Drive in Kankali Settings.", true);
+  }
+  return driveCreateUploadUrl(ctx.driveToken, args);
 }

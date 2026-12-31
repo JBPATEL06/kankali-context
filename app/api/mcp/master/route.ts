@@ -46,6 +46,10 @@ import {
   toolMasterCurrentSessionSet,
   masterCurrentSessionGetSchema,
   toolMasterCurrentSessionGet,
+  masterUploadFileSchema,
+  toolMasterUploadFile,
+  masterCreateUploadUrlSchema,
+  toolMasterCreateUploadUrl,
 } from "@/lib/tools-master";
 
 interface RequestContext {
@@ -393,6 +397,30 @@ const handler = createMcpHandler((server) => {
     },
     withMaster(masterCurrentSessionGetSchema, async (ctx, args) =>
       toolMasterCurrentSessionGet(ctx, args)
+    )
+  );
+
+  // 14. upload_file
+  server.registerTool(
+    "upload_file",
+    {
+      description:
+        "Upload an image, video, or binary file via base64 (<=3.5 MB) or HTTPS source_url (<=25 MB, 20s timeout). Defaults to Google Drive for media.",
+      inputSchema: masterUploadFileSchema.shape,
+    },
+    withMaster(masterUploadFileSchema, async (ctx, args) => toolMasterUploadFile(ctx, args))
+  );
+
+  // 15. create_upload_url
+  server.registerTool(
+    "create_upload_url",
+    {
+      description:
+        "Create a direct Google Drive resumable upload URL for large videos or files (up to 500 MB).",
+      inputSchema: masterCreateUploadUrlSchema.shape,
+    },
+    withMaster(masterCreateUploadUrlSchema, async (ctx, args) =>
+      toolMasterCreateUploadUrl(ctx, args)
     )
   );
 });

@@ -5,12 +5,22 @@ import {
   listTree,
   readFile,
   writeFile,
+  writeBinaryFile,
+  createResumableUploadSession,
   deleteFile,
   deleteFolder,
   safePath,
   DEFAULT_NOTICE,
   DEFAULT_INDEX,
 } from "./drive-fs";
+import {
+  MAX_MCP_BASE64_BYTES,
+  MAX_RESUMABLE_BYTES,
+  MAX_URL_FETCH_BYTES,
+  downloadUrlToBuffer,
+  inferMimeType,
+  validateMimeType,
+} from "./media-utils";
 import { createDeleteToken, verifyDeleteToken } from "./delete-token";
 import { extractOutline, getSectionChunk, replaceSectionChunk } from "./markdown-chunks";
 
@@ -727,4 +737,113 @@ export async function toolCurrentSessionGet(
     });
   }
   return ok(file.content, { path: SESSION_PATH, empty: false });
+}
+
+// 13. upload_file (image / video / binary)
+export const uploadFileSchema = z.object({
+  path: z.string().min(1).describe("Target path in Drive, e.g. media/screenshot.png or videos/demo.mp4"),
+  mime_type: z
+    .string()
+    .optional()
+    .describe("MIME type (e.g. image/png, video/mp4). Inferred from path if omitted."),
+  content_base64: z
+    .string()
+    .optional()
+    .describe("Base64-encoded file bytes (for small images/files up to ~3.5 MB)."),
+  source_url: z
+    .string()
+    .optional()
+    .describe("HTTPS URL to fetch and upload directly to Drive (up to 25 MB, 20s timeout)."),
+});
+
+export async function toolUploadFile(
+  accessToken: string,
+  args: z.infer<typeof uploadFileSchema>
+): Promise<ToolResult> {
+  const clean = safePath(args.path);
+  if (!args.content_base64 && !args.source_url) {
+    return err("Provide either 'content_base64' (<=3.5 MB) or 'source_url' (HTTPS URL <=25 MB).");
+  }
+
+  let buffer: Buffer;
+  let detectedMime = args.mime_type;
+
+  if (args.content_base64) {
+    const raw = args.content_base64.replace(/^data:[^;]+;base64,/, "").trim();
+    if (!raw || !/^[A-Za-z0-9+/=\s]+$/.test(raw)) {
+      return err("Invalid base64 payload in 'content_base64'.");
+    }
+    buffer = Buffer.from(raw, "base64");
+    if (buffer.byteLength === 0) {
+      return err("Decoded file is empty (0 bytes).");
+    }
+    if (buffer.byteLength > MAX_MCP_BASE64_BYTES) {
+      return err(
+        `File too large for inline base64 (${(buffer.byteLength / (1024 * 1024)).toFixed(2)} MB). Max is 3.5 MB; use 'source_url' or 'create_upload_url' for large videos/images.`
+      );
+    }
+  } else {
+    const downloaded = await downloadUrlToBuffer(args.source_url!, MAX_URL_FETCH_BYTES, 20_000);
+    buffer = downloaded.buffer;
+    if (!detectedMime && downloaded.mimeType !== "application/octet-stream") {
+      detectedMime = downloaded.mimeType;
+    }
+  }
+
+  const mimeCheck = validateMimeType(inferMimeType(clean, detectedMime));
+  if (!mimeCheck.ok) {
+    return err(mimeCheck.error);
+  }
+
+  const result = await writeBinaryFile(accessToken, clean, buffer, mimeCheck.mime, 25_000);
+  return ok(
+    `Uploaded ${result.path} (${result.size} bytes, ${result.mimeType}) to Google Drive.\nupdated_at: ${result.updatedAt}`,
+    {
+      path: result.path,
+      size: result.size,
+      mimeType: result.mimeType,
+      updatedAt: result.updatedAt,
+    }
+  );
+}
+
+// 14. create_upload_url (direct resumable upload for large videos/files up to 500 MB)
+export const createUploadUrlSchema = z.object({
+  path: z.string().min(1).describe("Target path in Drive, e.g. videos/recording.mp4"),
+  mime_type: z.string().optional().describe("MIME type, e.g. video/mp4 or image/png"),
+  size_bytes: z
+    .number()
+    .int()
+    .positive()
+    .max(MAX_RESUMABLE_BYTES)
+    .optional()
+    .describe("Exact file size in bytes (max 500 MB)."),
+});
+
+export async function toolCreateUploadUrl(
+  accessToken: string,
+  args: z.infer<typeof createUploadUrlSchema>
+): Promise<ToolResult> {
+  const clean = safePath(args.path);
+  const mimeCheck = validateMimeType(inferMimeType(clean, args.mime_type));
+  if (!mimeCheck.ok) {
+    return err(mimeCheck.error);
+  }
+
+  const session = await createResumableUploadSession(
+    accessToken,
+    clean,
+    mimeCheck.mime,
+    args.size_bytes
+  );
+
+  return ok(
+    `Resumable upload URL created for ${session.path} (${mimeCheck.mime}).\nUpload directly with:\ncurl -X PUT -H "Content-Type: ${mimeCheck.mime}" --upload-file "<local_file>" "${session.uploadUrl}"`,
+    {
+      path: session.path,
+      mimeType: mimeCheck.mime,
+      method: session.method,
+      uploadUrl: session.uploadUrl,
+    }
+  );
 }

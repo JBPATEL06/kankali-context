@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import {
   FolderIcon,
@@ -310,6 +310,148 @@ export function VaultExplorer({
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Media Upload State
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+
+  function isImagePath(p: string) {
+    return /\.(png|jpe?g|webp|gif|avif)$/i.test(p);
+  }
+  function isVideoPath(p: string) {
+    return /\.(mp4|webm|mov|mkv|ogv)$/i.test(p);
+  }
+  function isMediaPath(p: string) {
+    return isImagePath(p) || isVideoPath(p);
+  }
+
+  function cancelUpload() {
+    if (xhrRef.current) {
+      xhrRef.current.abort();
+      xhrRef.current = null;
+    }
+    setUploading(false);
+    setUploadProgress(0);
+    setUploadStatus(null);
+  }
+
+  async function handleFileUpload(file: File) {
+    setError(null);
+    const MAX_GIT = 4 * 1024 * 1024;
+    const MAX_DRIVE = 500 * 1024 * 1024;
+
+    if (file.size === 0) {
+      setError("Cannot upload an empty file (0 bytes).");
+      return;
+    }
+    if (source === "git") {
+      if (file.type.startsWith("video/") || isVideoPath(file.name)) {
+        setError("GitHub does not support video uploads. Switch vault to Google Drive.");
+        return;
+      }
+      if (file.size > MAX_GIT) {
+        setError("GitHub uploads are limited to 4 MB. Switch to Google Drive for larger files.");
+        return;
+      }
+    } else if (file.size > MAX_DRIVE) {
+      setError("File exceeds 500 MB Google Drive upload limit.");
+      return;
+    }
+
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const folder = selectedPath?.includes("/")
+      ? selectedPath.slice(0, selectedPath.lastIndexOf("/"))
+      : "media";
+    const targetPath = `${folder}/${safeName}`;
+
+    setUploading(true);
+    setUploadProgress(0);
+    setUploadStatus(`Uploading ${safeName}...`);
+
+    try {
+      if (file.size <= MAX_GIT) {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("source", source);
+        form.append("path", targetPath);
+
+        const res = await fetch("/api/vault/upload", {
+          method: "POST",
+          body: form,
+          signal: AbortSignal.timeout(25_000),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `Upload failed (${res.status})`);
+        }
+        setUploadProgress(100);
+        showToast(`Uploaded ${targetPath}`);
+        await fetchTree();
+        loadFile(targetPath);
+      } else {
+        // Direct-to-Drive Resumable Upload for large images/videos (> 4 MB)
+        const sessionRes = await fetch("/api/vault/upload-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            path: targetPath,
+            mimeType: file.type || undefined,
+            sizeBytes: file.size,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const sessionData = await sessionRes.json();
+        if (!sessionRes.ok || !sessionData.uploadUrl) {
+          throw new Error(sessionData.error || "Failed to start Drive upload session.");
+        }
+
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhrRef.current = xhr;
+          xhr.open(sessionData.method || "PUT", sessionData.uploadUrl, true);
+          xhr.setRequestHeader("Content-Type", sessionData.mimeType || "application/octet-stream");
+          xhr.timeout = 120_000; // 2 min timeout for large media
+
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              setUploadProgress(Math.round((ev.loaded / ev.total) * 100));
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve();
+            } else {
+              reject(new Error(`Google Drive upload failed (HTTP ${xhr.status}).`));
+            }
+          };
+          xhr.onerror = () => reject(new Error("Network error during Drive upload."));
+          xhr.ontimeout = () => reject(new Error("Drive upload timed out after 120s."));
+          xhr.onabort = () => reject(new Error("Upload cancelled."));
+          xhr.send(file);
+        });
+
+        showToast(`Uploaded ${targetPath} to Google Drive`);
+        await fetchTree();
+        loadFile(targetPath);
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.name === "AbortError"
+          ? "Upload timed out."
+          : err instanceof Error
+            ? err.message
+            : "Upload failed.";
+      setError(msg);
+    } finally {
+      xhrRef.current = null;
+      setUploading(false);
+      setUploadStatus(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   function showToast(msg: string) {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
@@ -346,9 +488,14 @@ export function VaultExplorer({
 
   async function loadFile(path: string) {
     setSelectedPath(path);
-    setLoadingFile(true);
     setError(null);
     setIsEditing(false);
+    if (isMediaPath(path)) {
+      setFileData({ source, path, content: "" });
+      setLoadingFile(false);
+      return;
+    }
+    setLoadingFile(true);
     try {
       const res = await fetch(
         `/api/vault/file?source=${source}&path=${encodeURIComponent(path)}`
@@ -629,6 +776,28 @@ export function VaultExplorer({
             }}
           >
             <GithubIcon size={14} /> GitHub
+          </button>
+
+          {/* Upload Media Button */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,video/*,.pdf,.mp3,.wav,.md,.txt,.json"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleFileUpload(f);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading || !isConnected}
+            className="btn-tonal"
+            title="Upload image or video"
+            style={{ padding: "0.35rem 0.65rem", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "0.35rem" }}
+          >
+            <PlusIcon size={13} /> {uploading ? `${uploadProgress}%` : "Upload"}
           </button>
 
           {/* Refresh Button */}
@@ -953,6 +1122,30 @@ export function VaultExplorer({
                         resize: "vertical",
                       }}
                     />
+                  ) : isMediaPath(selectedPath) ? (
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.75rem", padding: "0.5rem" }}>
+                      {isImagePath(selectedPath) ? (
+                        <img
+                          src={`/api/vault/media?source=${source}&path=${encodeURIComponent(selectedPath)}`}
+                          alt={selectedPath}
+                          style={{ maxWidth: "100%", maxHeight: "480px", borderRadius: "6px", border: "1px solid var(--border-subtle)" }}
+                        />
+                      ) : (
+                        <video
+                          src={`/api/vault/media?source=${source}&path=${encodeURIComponent(selectedPath)}`}
+                          controls
+                          style={{ maxWidth: "100%", maxHeight: "480px", borderRadius: "6px", border: "1px solid var(--border-subtle)" }}
+                        />
+                      )}
+                      {uploading && uploadStatus && (
+                        <div style={{ fontSize: "0.8rem", color: "var(--primary)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                          <span>{uploadStatus} ({uploadProgress}%)</span>
+                          <button type="button" onClick={cancelUpload} className="btn-tonal" style={{ padding: "0.15rem 0.45rem", fontSize: "0.72rem" }}>
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ) : fileData ? (
                     selectedPath.endsWith(".md") && viewMode === "preview" ? (
                       <MarkdownPreview content={fileData.content} />

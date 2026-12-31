@@ -203,6 +203,69 @@ export async function writeFile(
   });
 }
 
+export async function writeBinaryFile(
+  cfg: GithubConfig,
+  path: string,
+  base64Content: string,
+  message?: string
+): Promise<{ path: string; sha: string }> {
+  const p = safePath(path);
+  const octokit = client(cfg.token);
+  const today = new Date().toISOString().slice(0, 10);
+
+  return retryOnConflict(async () => {
+    let sha: string | undefined;
+    try {
+      const { data } = await octokit.rest.repos.getContent({
+        owner: cfg.owner,
+        repo: cfg.repo,
+        path: p,
+        ref: cfg.branch,
+      });
+      if (!Array.isArray(data) && data.type === "file" && "sha" in data) {
+        sha = data.sha;
+      }
+    } catch (err: unknown) {
+      if ((err as { status?: number })?.status !== 404) throw err;
+    }
+
+    const payload: Parameters<typeof octokit.rest.repos.createOrUpdateFileContents>[0] = {
+      owner: cfg.owner,
+      repo: cfg.repo,
+      path: p,
+      message: message || `kankali: upload ${p} (${today})`,
+      content: base64Content,
+      branch: cfg.branch,
+    };
+    if (sha) payload.sha = sha;
+
+    const { data } = await octokit.rest.repos.createOrUpdateFileContents(payload);
+    return { path: p, sha: data.content?.sha ?? "" };
+  });
+}
+
+export async function readBinaryFile(
+  cfg: GithubConfig,
+  path: string
+): Promise<{ path: string; buffer: Buffer; size: number } | null> {
+  const p = safePath(path);
+  const octokit = client(cfg.token);
+  try {
+    const { data } = await octokit.rest.repos.getContent({
+      owner: cfg.owner,
+      repo: cfg.repo,
+      path: p,
+      ref: cfg.branch,
+    });
+    if (Array.isArray(data) || data.type !== "file" || !("content" in data)) return null;
+    const buffer = Buffer.from(data.content, "base64");
+    return { path: data.path, buffer, size: data.size };
+  } catch (err: unknown) {
+    if ((err as { status?: number })?.status === 404) return null;
+    throw err;
+  }
+}
+
 export async function deleteFile(
   cfg: GithubConfig,
   path: string,

@@ -44,6 +44,10 @@ import {
   toolCurrentSessionSet,
   currentSessionGetSchema,
   toolCurrentSessionGet,
+  uploadFileSchema,
+  toolUploadFile,
+  createUploadUrlSchema,
+  toolCreateUploadUrl,
 } from "@/lib/tools-drive";
 
 interface RequestContext {
@@ -340,6 +344,28 @@ const handler = createMcpHandler((server) => {
       inputSchema: currentSessionGetSchema.shape,
     },
     withUser(currentSessionGetSchema, async (accessToken) => toolCurrentSessionGet(accessToken))
+  );
+
+  server.registerTool(
+    "upload_file",
+    {
+      description:
+        "Upload an image, video, or binary file to Google Drive AppData via base64 (<=3.5 MB) or HTTPS source_url (<=25 MB, 20s timeout).",
+      inputSchema: uploadFileSchema.shape,
+    },
+    withUser(uploadFileSchema, async (accessToken, args) => toolUploadFile(accessToken, args))
+  );
+
+  server.registerTool(
+    "create_upload_url",
+    {
+      description:
+        "Create a direct Google Drive resumable upload URL for large videos or files (up to 500 MB) without serverless body limits.",
+      inputSchema: createUploadUrlSchema.shape,
+    },
+    withUser(createUploadUrlSchema, async (accessToken, args) =>
+      toolCreateUploadUrl(accessToken, args)
+    )
   );
 });
 
